@@ -1,0 +1,5 @@
+# Python: the environment, bytecode, caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

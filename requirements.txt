@@ -1,0 +1,13 @@
+# The examples' one Python environment, every package pinned; make venv
+# installs it, after ZeSDR's own make venv has built the radio's client.
+#
+# ZeSDR's: the radio's client, zesdr_client, and what it needs (NumPy,
+# SciPy, protobuf, websockets, cryptography, ...), at the versions the
+# submodule pins.
+-r ZeSDR/requirements.txt
+
+# The examples' own: matplotlib, for the charts they save; pyqtgraph on
+# Qt (PySide6's essential modules), for the live windows.
+matplotlib         == 3.10.7
+pyqtgraph          == 0.14.0
+PySide6-Essentials == 6.12.1
