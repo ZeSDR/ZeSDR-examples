@@ -1,0 +1,61 @@
+#
+# test.yml: the examples' tests, without a board
+#
+# Copyright (c) 2026 Milosch Meriac <meriac@bitqan.ae>
+#    developed at Bitqan Systems Design (bitqan.ae)
+#         From Idea to Manufacturable Product
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# One job, as a checkout of this repository is set up by hand: the Ubuntu
+# packages, the ZeSDR submodule (make depend), the environment with ZeSDR's
+# client built from the gateware release that make venv downloads and
+# checks against its SHA-256 (make venv), then make test. The packages are
+# installed here with -y, so that make depend finds none missing and only
+# fetches the submodules; pip's downloads and the gateware release are
+# kept between runs.
+
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends protobuf-compiler libprotobuf-dev python3-venv
+      - run: make depend
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/pip
+            ZeSDR/cache/gateware
+          key: downloads-${{ hashFiles('Makefile', 'requirements.txt', 'ZeSDR/requirements.txt') }}
+          restore-keys: downloads-
+      - run: make venv
+      - run: make test
