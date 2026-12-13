@@ -22,34 +22,18 @@
 #
 # measure() averages the downmixed samples across packets of any length;
 # phase() cancels what both receivers share and unwraps across batches;
-# Downmixed counts the gaps in its packets' counters. The Receiver,
-# against a stand-in board on the loopback that sends packets of both
-# channels and leaves some out, hands over every packet that came with
-# its counter and samples intact, and counts the rest as lost.
+# Downmixed counts the gaps in its packets' counters.
 
 import pathlib
-import socket
-import threading
 import unittest
 from types import SimpleNamespace
 
 import numpy as np
 
-from zesdr_client.iq import IQ, header_of, pack
-
-from common.receive import Downmixed, Receiver
+from common.receive import Downmixed
 from tests import load
 
 tp = load(pathlib.Path(__file__).resolve().parents[1] / "examples" / "tone-phase" / "tone_phase.py", "tone_phase")
-
-
-def received(counters, phis, sets=1280, period=32):
-    """Both receivers' raw packets of the chip's tone, starting at
-    `counters`, with the phases `phis` (one per receiver): for the
-    Receiver's stand-in board."""
-    n = np.asarray(counters)[:, None] + np.arange(sets)
-    tone = np.exp(2j * np.pi * (n % period) / period)
-    return np.stack([0.5 * np.exp(1j * phi) * tone for phi in phis], axis=2)
 
 
 class Measure(unittest.TestCase):
@@ -102,53 +86,6 @@ class DownmixedGaps(unittest.TestCase):
         self.assertEqual(got[0][1].shape, (4, 2))
         self.assertEqual([c for c, _ in got], [0, 128, 256, 640, 768, 1280])
         self.assertEqual((dmx.bytes, dmx.samples), (6 * (16 + 4 * 2 * 4), 24))
-
-
-class StandIn:
-    """A board sending both channels' packets of `sets` sets to a socket,
-    their counters from `first` on, every DROP-th left out."""
-    DROP = 7
-
-    def __init__(self, sets, first, count):
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind(("127.0.0.1", 0))
-        self.sets, self.first, self.count, self.peer = sets, first, count, None
-        self.samples = received(first + sets * np.arange(count), [0.4, -1.2])
-        self.dropped = [k for k in range(count) if k % self.DROP == self.DROP - 1]
-
-    def send(self, peer):
-        for k in range(self.count):
-            if k not in self.dropped:
-                self.sock.sendto(header_of(self.sets, self.first + k * self.sets, 3) + pack(self.samples[k], 3), peer)
-
-
-class ReceiverTest(unittest.TestCase):
-    def test_packets_and_losses(self):
-        """Every packet that came, with its counter and samples; the left-
-        out ones counted as lost."""
-        sets, first, count = 1280, 5000, 200
-        board = StandIn(sets, first, count)
-        rx = Receiver(SimpleNamespace(), sets)
-        rx.iq = IQ(SimpleNamespace(), checks=False)
-        rx.iq.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        rx.iq.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 << 20)
-        rx.iq.socket.bind(("127.0.0.1", 0))
-        rx.iq.socket.connect(board.sock.getsockname())
-        rx.rate = sets * (count - 1) * 1.0          # So that the run ends with the last packet.
-        sender = threading.Timer(0.05, board.send, args=(rx.iq.socket.getsockname(),))
-        sender.start()
-        try:
-            got = list(rx.chunks(1.0))
-        finally:
-            sender.join()
-            rx.iq.socket.close()
-            board.sock.close()
-        counters = np.concatenate([c for c, _ in got])
-        samples = np.concatenate([x for _, x in got])
-        kept = [k for k in range(count) if k not in board.dropped]
-        np.testing.assert_array_equal(counters, first + sets * np.array(kept))
-        np.testing.assert_allclose(samples, board.samples[kept], atol=1 / 2047)
-        self.assertEqual(rx.lost, len([k for k in board.dropped if k < kept[-1]]))
 
 
 if __name__ == "__main__":

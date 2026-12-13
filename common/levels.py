@@ -44,17 +44,17 @@
 # estimates from the data sheet and the boards, not a measurement: an
 # attenuator is still the right way to cable a transmitter to a receiver.
 #
-# The search. Start the receiver at its lowest gain (the safe end), play
-# one packet, measure its peak, and move the receive gain by the error in
-# dB, 20*log10(target / peak); a clipped reply says nothing of how far
-# over it is, so step down 10 dB. Repeat until within 1 dB. Should even
-# 0 dB of receive gain be too much (a short, loud path), the transmitter
-# comes down by the rest; it never goes above TX_GAIN_MAX.
+# The search. Start each receiver at its lowest gain (the safe end),
+# measure its peak, and move its gain by the error in dB,
+# 20*log10(target / peak); a clipped peak says nothing of how far over it
+# is, so step down 10 dB. Repeat until within 1 dB. Should even 0 dB of
+# receive gain be too much (a short, loud path), the transmitter comes
+# down by the rest; it never goes above TX_GAIN_MAX.
+#
+#     found = level_received(radio, receiver)   # receiver: a Receiver, the chip's tone on
 
 import math
 from collections import namedtuple
-
-import numpy as np
 
 LEVEL_TARGET = 0.8                      # The peak wanted, as a share of full scale.
 LEVEL_TOLERANCE_DB = 1.0                # Close enough to the target.
@@ -73,16 +73,6 @@ RX_GAIN_MIN, RX_GAIN_MAX = 0, 70        # dB: the receive gains used, in whole d
 Levels = namedtuple("Levels", "tx_gain rx_gains peaks reached")
 
 
-def peaks_of(stream, packet):
-    """The peak magnitude of the reply to `packet` on each channel, a share
-    of full scale: played twice (the first lets a gain just set settle),
-    the second reply's second half measured (the first half holds the
-    chip's filters starting up from the silence before the packet)."""
-    stream.play_once(packet)
-    reply = stream.play_once(packet)
-    return np.atleast_1d(np.max(np.abs(reply[len(reply) // 2:]), axis=0)).astype(float)
-
-
 def error_db(peak, target):
     """How far `peak` is from `target`, in dB of gain to add; a clipped
     peak a fixed step down."""
@@ -99,15 +89,6 @@ def set_gains(radio, tx_gain, rx_gains):
     else:
         for channel, gain in enumerate(rx_gains, start=1):
             radio.rx.set_gain(gain, channel=channel)
-
-
-def level(radio, stream, packet, target=LEVEL_TARGET):
-    """The gains of `radio` set so that `packet`, played by `stream` (a
-    DuplexStream of one or two channels), comes back with peaks at
-    `target` of full scale on every channel; see search(). Returns
-    Levels."""
-    channels = 1 if np.ndim(packet) == 1 else np.shape(packet)[1]
-    return search(radio, lambda: peaks_of(stream, packet), channels, target)
 
 
 def level_received(radio, receiver, target=LEVEL_TARGET):

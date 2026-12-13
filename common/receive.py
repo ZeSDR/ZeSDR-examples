@@ -20,47 +20,34 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 #
-#     with Receiver(radio, sets=1280) as rx:
+#     with Receiver(radio, checks=False) as rx:
 #         radio.tone(1, 6)                      # the chip's own tone
-#         for counters, samples in rx.chunks(seconds=10):
-#             ...                               # samples: (packets, sets, 2)
+#         peaks = rx.peaks()                    # the largest magnitude on each channel
 #
 #     with Downmixed(radio, offset=480e3, decimation=32) as dmx:
 #         for counter, samples in dmx.packets():
 #             ...                               # samples: (frames, 2)
 #
-# Entered, it switches the transmitters on (the chip's tone goes out
-# through them, the stream itself sends nothing) and has the board send
-# both receivers' samples to this computer, in packets of `sets` sample
-# sets. Each packet carries the sample counter of its first set, so a
-# program knows the exact instant of every sample, also after a packet
-# lost on the way; `lost` counts those. Left, it switches both off again.
+# Receiver, entered, switches the transmitters on (the chip's tone goes out
+# through them, the stream itself sends nothing) and has the board send the
+# receivers' samples to this computer, in packets of `sets` sample sets;
+# left, it switches both off again. peaks() takes a short look at them, for
+# the levels (levels.py).
 #
-# Keeping up: two receivers at 15.36 MSPS are 30.72 million samples a
-# second. A thread of its own reads the datagrams and checks their
-# headers, nothing more; the program's thread unpacks them a batch at a
-# time with duplex.py's decode(), several times faster than the client's
-# general reader.
+# Downmixed has two of the board's downmixers do the mixing and filtering,
+# so that only two narrow streams cross the network.
 
-import queue
-import threading
 import time
 
 import numpy as np
 
 from bitqan.downmix.packets import HEADER_SIZE as DOWNMIX_HEADER_SIZE, SAMPLE_SIZE as DOWNMIX_SAMPLE_SIZE
 from zesdr_client.downmix import Downmix
-from zesdr_client.iq import IQ, IQ_DATAGRAM_SIZE, header, sound
-from bitqan.iqstream.packets import IQ_HEADER_SIZE, IQ_SAMPLE_SIZE, channel_count
-
-from .duplex import decode
+from zesdr_client.iq import IQ
+from bitqan.iqstream.packets import channel_count
 
 RECEIVE_BOTH = 3                        # The channel mask of RX1 and RX2.
 RECEIVE_PEAK_SETS = 50_000              # Sample sets read to find the peaks.
-RECEIVE_BATCH = 64                      # Packets the reader hands over at once.
-RECEIVE_POLL = 0.01                     # Seconds the reader waits for a packet.
-RECEIVE_QUEUE = 2048                    # Batches waiting at most.
-RECEIVE_SILENCE = 2.0                   # Seconds without a packet before TimeoutError.
 
 
 class Receiver:
@@ -73,7 +60,7 @@ class Receiver:
         whether the network checks run and say what to mend (not worth it
         for a short read that does not mind a lost packet)."""
         self.iq, self.sets, self.mask = IQ(radio, checks=checks), sets, mask
-        self.channels, self.lost, self.rate = channel_count(mask), 0, None
+        self.channels, self.rate = channel_count(mask), None
 
     def __enter__(self):
         """Slot 1 to this computer (the network checks run and say what to
@@ -100,60 +87,6 @@ class Receiver:
         got = self.iq.collect(sets=RECEIVE_PEAK_SETS)
         samples = np.concatenate([x for _, _, x in got])
         return np.atleast_1d(np.max(np.abs(samples), axis=0)).astype(float)
-
-    def chunks(self, seconds):
-        """(counters, samples) of the packets that arrive over `seconds` of
-        the sample counter, a batch at a time: the counter of each packet's
-        first set, and the samples as (packets, sets, channels). Packets
-        lost on the way are counted in `lost`. TimeoutError when none
-        comes for RECEIVE_SILENCE seconds."""
-        self.iq.drain()
-        batches, stop = queue.Queue(RECEIVE_QUEUE), threading.Event()
-        reader = threading.Thread(target=self.read, args=(batches, stop), daemon=True)
-        reader.start()
-        first = expected = None
-        try:
-            while True:
-                try:
-                    got = batches.get(timeout=RECEIVE_SILENCE)
-                except queue.Empty:
-                    raise TimeoutError(f"no packet from the board for {RECEIVE_SILENCE} s") from None
-                counters = np.array([c for c, _ in got], dtype=np.int64)
-                if first is None:
-                    first = expected = int(counters[0])
-                self.lost += int((counters[-1] + self.sets - expected) // self.sets) - len(got)
-                expected = int(counters[-1]) + self.sets
-                data = b"".join(d[IQ_HEADER_SIZE:] for _, d in got)
-                samples = decode(data, len(got) * self.sets * self.channels)
-                yield counters, samples.reshape(len(got), self.sets, self.channels)
-                if expected - first >= seconds * self.rate:
-                    return
-        finally:
-            stop.set()
-            reader.join()
-
-    def read(self, batches, stop):
-        """The reader's thread: sound sample packets of `sets` sets, as
-        (counter, datagram), handed over in batches until `stop`; a batch
-        that finds no room is counted in `lost` by the gap it leaves."""
-        sock, batch = self.iq.socket, []
-        sock.settimeout(RECEIVE_POLL)
-        size = IQ_HEADER_SIZE + self.sets * self.channels * IQ_SAMPLE_SIZE
-        while not stop.is_set():
-            try:
-                datagram = sock.recv(IQ_DATAGRAM_SIZE)
-            except TimeoutError:
-                datagram = None
-            if datagram is not None:
-                fields = header(datagram)
-                if fields is not None and sound(fields, len(datagram)) and len(datagram) == size:
-                    batch.append((fields["counter"], datagram))
-            if len(batch) >= RECEIVE_BATCH or (batch and datagram is None):
-                try:
-                    batches.put_nowait(batch)
-                except queue.Full:
-                    pass
-                batch = []
 
 
 class Downmixed:

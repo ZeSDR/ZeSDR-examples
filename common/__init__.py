@@ -23,20 +23,18 @@
 # Every example is written to teach signal processing, and reads from top
 # to bottom as its lesson. What it needs of the radio, and what is not the
 # lesson (the board's login and lease, the network's packets and their
-# pacing, the levels, the WAV file's header, the live line), is here,
-# behind a few plainly named calls:
+# pacing, the levels, the live line), is here, behind a few plainly named
+# calls:
 #
 #     radio.py     open_radio(): the board, its lease, the chip set up
-#     duplex.py    DuplexStream: one packet played back to back, the
-#                  samples received at the same instants returned
-#     receive.py   Receiver: the receivers' samples alone, with their
-#                  sample counters
-#     levels.py    level(), level_received(): the gains set so each
+#     receive.py   Receiver: the receivers' samples, a short look at them
+#                  for the levels; Downmixed: the board's downmixers'
+#                  narrow streams
+#     levels.py    level_received(): the receive gains set so each
 #                  receiver sees 80 % of full scale, the transmitters kept
 #                  safe for the receivers
-#     chart.py     phase_chart(): a recorded phase drawn over time
-#     wavfile.py   MonoWav: a 16-bit mono WAV file, finished on close
-#     status.py    Status: one live line of figures on the terminal
+#     chart.py     phase_chart(), LiveChart: a phase drawn over time, into
+#                  a file or live in a window
 #     run.py       run(): an example's main(), the errors a user can mend
 #                  shown in one line, Ctrl-C ended quietly
 #

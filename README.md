@@ -94,7 +94,7 @@ wait its turn.
 | Path | What it holds |
 |---|---|
 | [examples](examples) | one directory per example: its program and its README |
-| [common](common) | what the examples share: the radio set up (`open_radio`), the full-duplex stream (`DuplexStream`), receiving alone (`Receiver`), the levels (`level`, `level_received`), the chart, the WAV file, the live line |
+| [common](common) | what the examples share: the radio set up (`open_radio`), the receivers' samples (`Receiver`, `Downmixed`), the levels (`level_received`), the charts, `run()` |
 | [tests](tests) | the tests of the examples' signal processing and of `common`, against stand-ins, without a board |
 | `ZeSDR` | the submodule: the radio server's Python client in `ZeSDR/host` |
 
