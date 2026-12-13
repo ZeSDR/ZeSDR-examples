@@ -20,8 +20,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 #
-# level_received() finds the gains against a simulated loop, one pair or
-# two, and never raises the transmitters above their safe limit.
+# pairs_of() reads what the client's reader reads; level_received() finds
+# the gains against a simulated loop, one pair or two, and never raises
+# the transmitters above their safe limit.
 
 import contextlib
 import io
@@ -30,9 +31,25 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from zesdr_client.iq import pack, unpack
+
 from common import levels
+from common.stream import pairs_of
 from common.run import RUN_FAILED, RUN_INTERRUPTED, run
 
+
+
+class Decode(unittest.TestCase):
+    def test_as_the_reader(self):
+        """Every 12-bit value of I and Q, at its ends too, as the client's
+        reader reads it."""
+        rng = np.random.default_rng(2)
+        i = np.concatenate([[-2047, 2047, 0, -1, 1], rng.integers(-2047, 2048, 10000)])
+        q = np.concatenate([[2047, -2047, -1, 0, 1], rng.integers(-2047, 2048, 10000)])
+        body = pack((i + 1j * q) / 2047)
+        x = pairs_of(body, len(i))
+        np.testing.assert_array_equal(x, np.stack([i, q], axis=1))
+        np.testing.assert_allclose((x[:, 0] + 1j * x[:, 1]) / 2047, unpack(body, 1, len(i)), atol=1e-6)
 
 
 class Loop:

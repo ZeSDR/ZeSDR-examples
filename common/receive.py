@@ -29,10 +29,11 @@
 #             ...                               # samples: (frames, 2)
 #
 # Receiver, entered, switches the transmitters on (the chip's tone goes out
-# through them, the stream itself sends nothing) and has the board send the
+# through them, the stream itself sends nothing; with transmit=False they
+# stay off, for a program that only listens) and has the board send the
 # receivers' samples to this computer, in packets of `sets` sample sets;
 # left, it switches both off again. peaks() takes a short look at them, for
-# the levels (levels.py).
+# the levels (levels.py); stream.py's Stream reads the packets itself.
 #
 # Downmixed has two of the board's downmixers do the mixing and filtering,
 # so that only two narrow streams cross the network.
@@ -54,22 +55,26 @@ class Receiver:
     """The receivers of `radio` (mask RECEIVE_BOTH, or 1 for RX1) streamed
     to this computer in packets of `sets`, as a context manager."""
 
-    def __init__(self, radio, sets=None, mask=RECEIVE_BOTH, checks=True):
+    def __init__(self, radio, sets=None, mask=RECEIVE_BOTH, checks=True, transmit=True):
         """Takes the radio (holding the lease), the packet size (None: as
-        many sets as the SDR's MTU lets a packet hold), the channels, and
+        many sets as the SDR's MTU lets a packet hold), the channels,
         whether the network checks run and say what to mend (not worth it
-        for a short read that does not mind a lost packet)."""
+        for a short read that does not mind a lost packet), and whether
+        the transmitters are switched on while it receives."""
         self.iq, self.sets, self.mask = IQ(radio, checks=checks), sets, mask
         self.channels, self.rate = channel_count(mask), None
+        self.transmit = transmit
 
     def __enter__(self):
         """Slot 1 to this computer (the network checks run and say what to
-        mend), the transmitters on, the receivers streaming."""
+        mend), the transmitters on unless told not to, the receivers
+        streaming."""
         self.iq.__enter__()
         try:
             self.rate = self.iq.radio.rx.rate
             self.sets = self.sets or self.iq.max_sets(self.mask)
-            self.iq.stream_tx(True)
+            if self.transmit:
+                self.iq.stream_tx(True)
             self.iq.stream_rx(self.mask, self.sets)
         except BaseException as e:
             self.iq.__exit__(type(e), e, e.__traceback__)

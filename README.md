@@ -18,7 +18,7 @@ board's settings) are kept out of the examples, in [common](common).
 flowchart LR
     subgraph computer["Your computer"]
         example["an example<br/>(the lesson: signal processing)"]
-        common["common/<br/>(open_radio, Downmixed, LiveChart, ...)"]
+        common["common/<br/>(open_radio, Stream, Downmixed, LiveChart, ...)"]
         client["zesdr_client<br/>(ZeSDR's Python client)"]
         example --> common --> client
     end
@@ -94,7 +94,7 @@ wait its turn.
 | Path | What it holds |
 |---|---|
 | [examples](examples) | one directory per example: its program and its README |
-| [common](common) | what the examples share: the radio set up (`open_radio`), the receivers' samples (`Receiver`, `Downmixed`), the levels (`level_received`), the charts, `run()` |
+| [common](common) | what the examples share: the radio set up (`open_radio`), the receivers' samples (`Receiver`, `Downmixed`), the stream of frames, recorded and replayed and sent on TX1 (`Stream`, `Memory`, `Recording`), the levels (`level_received`), the charts, `run()` |
 | [tests](tests) | the tests of the examples' signal processing and of `common`, against stand-ins, without a board |
 | `ZeSDR` | the submodule: the radio server's Python client in `ZeSDR/host` |
 

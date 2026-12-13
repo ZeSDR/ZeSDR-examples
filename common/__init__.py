@@ -30,6 +30,10 @@
 #     receive.py   Receiver: the receivers' samples, a short look at them
 #                  for the levels; Downmixed: the board's downmixers'
 #                  narrow streams
+#     stream.py    Stream: RX1 (or RX1 and RX2) as it comes, frame by
+#                  frame, to the hooks subscribed; recorded to a .cs16 file
+#                  and replayed; samples sent on TX1 to play from a given
+#                  counter. Memory and Recording: frames kept, and written
 #     levels.py    level_received(): the receive gains set so each
 #                  receiver sees 80 % of full scale, the transmitters kept
 #                  safe for the receivers

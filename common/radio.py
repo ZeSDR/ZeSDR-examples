@@ -28,9 +28,9 @@
 # It connects to the board's radio server (logged in with your SSH key, as
 # zesdr_client does), takes the radio's lease (another program that holds
 # it makes this one wait its turn), sets the chip up with one receiver and
-# one transmitter, RX1 and TX1 (1R1T), tunes both to `frequency`, sets
-# both sample rates and RF bandwidths, and starts the transmitter at its
-# safe gain (levels.py). Leaving the block undoes what it changed and gives
+# one transmitter, RX1 and TX1 (1R1T; with both=True, both pairs, 2R2T),
+# tunes them to `frequency`, sets the sample rates and RF bandwidths, and
+# starts the transmitters at their safe gain (levels.py). Leaving the block undoes what it changed and gives
 # the lease back, also after Ctrl-C.
 #
 # Jumbo frames: a network packet carries at most its MTU's bytes, 1500
@@ -82,10 +82,9 @@ RADIO_QUADRATURE_TRACKING = 0x03        # Its bits: tracking on RX1 and RX2.
 def open_radio(address, frequency, rate, mtu=RADIO_MTU_JUMBO, both=False):
     """The board at `address` (None: the board this runs on), its lease
     held, the chip in 1R1T on RX1 and TX1 (with `both`, in 2R2T on both
-    pairs), tuned to `frequency` Hz at
-    `rate` samples a second, the transmitter at TX_GAIN_MAX, the board's
-    packets up to `mtu` bytes, the receiver's I/Q correction held still.
-    Yields the zesdr_client Radio."""
+    pairs), tuned to `frequency` Hz at `rate` samples a second, the
+    transmitter at TX_GAIN_MAX, the board's packets up to `mtu` bytes, the
+    receiver's I/Q correction held still. Yields the zesdr_client Radio."""
     with Board.connect(address, names=RADIO_NAMES) as board, Radio(board) as radio:
         if both:
             radio.init("2r2t")
