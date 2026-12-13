@@ -1,4 +1,5 @@
 # Python: the environment, bytecode, caches
+/.vscode/
 .venv/
 __pycache__/
 *.py[cod]
