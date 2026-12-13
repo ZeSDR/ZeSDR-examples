@@ -3,14 +3,16 @@
 # ZeSDR examples
 
 Small, complete Python programs that use a [ZeSDR](https://github.com/ZeSDR/ZeSDR) board's radio
-to teach signal processing. Each example is one file that reads from top to bottom as its
-lesson: what is measured, why each step is done, and the maths behind it, with the numbers at
-its default settings. The radio's mechanics (logging in, network packets and their timing, the
-board's settings) are kept out of the examples, in [common](common).
+to teach signal processing. Each example reads from top to bottom as its lesson: what is
+measured, why each step is done, and the maths behind it, with the numbers at its default
+settings. The simplest is one file; a longer one is a file per step, run in turn by one
+program. The radio's mechanics (logging in, network packets and their timing, the board's
+settings) are kept out of the examples, in [common](common).
 
 | Example | What it shows |
 |---|---|
 | [tone-phase](examples/tone-phase) | The simplest: the radio chip's own tone from TX1, split into a still short cable to RX1 and a long cable you move to RX2; the board's downmixers bring it to 0 Hz, its phase is measured 1000 times a second on each receiver, RX1's taken off RX2's, and drawn live: the cable's movement in micrometres |
+| [gps](examples/gps) | A GPS receiver's first three steps on the sky as it comes, an antenna on RX1 and nothing transmitted, as a stream of 1 ms frames that each step listens to while it needs them (recorded and replayed in real time when asked): every satellite found by a brute-force FFT search over code, Doppler and code phase, all followed frame by frame by their code and frequency loops until locked, then each made anew from its FLL output alone, 40 ms of a data bit 0 and a data bit 1, which the search finds where the FLL output puts it |
 
 ## How an example reaches the radio
 
@@ -78,6 +80,7 @@ With the environment active, from anywhere:
 
 ```sh
 python3 examples/tone-phase/tone_phase.py --board zesdr-XXXX.local
+python3 examples/gps/run.py --board zesdr-XXXX.local
 ```
 
 Each example's README says what it needs (cables, attenuators), what it prints and how to read
