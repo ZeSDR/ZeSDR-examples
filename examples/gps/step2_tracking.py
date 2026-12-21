@@ -49,8 +49,9 @@
 #      chips, and DLL_GAIN of it corrects the code phase.
 #   5. The frequency loop (FLL): the angle between two prompts is 2*pi
 #      times the frequency error times 1 ms, and FLL_GAIN of that error
-#      corrects the frequency. The angle is taken as atan(cross / dot),
-#      which folds a data bit's flip (half a turn) away.
+#      corrects the frequency. One prompt times the conjugate of the last
+#      has that angle, plus half a turn when a data bit flipped: its real
+#      part is negative then, and times that real part it is turned back.
 #
 # Tracking goes on until every satellite is locked, or for LOCK_LIMIT
 # milliseconds at most. Then it lets go of the stream and hands each locked
@@ -113,8 +114,8 @@ class Tracking:
         n = np.arange(config.FRAME)
         self.n, self.n32 = n, n.astype(np.float32)
         self.coarse_hz = np.arange(config.DOPPLER_MIN - 1000, config.DOPPLER_MAX + 1000 + 1, TABLE_STEP)
-        self.coarse = np.exp(-2j * np.pi * self.coarse_hz[:, None] * n / config.RATE).astype(np.complex64)
-        self.fine = np.exp(-2j * np.pi * np.arange(TABLE_STEP)[:, None] * n / config.RATE).astype(np.complex64)
+        self.coarse = np.conj(helpers.carrier(0, self.coarse_hz, config.RATE, config.FRAME))
+        self.fine = np.conj(helpers.carrier(0, np.arange(TABLE_STEP), config.RATE, config.FRAME))
 
     def run(self, sky, peaks, counter):
         """Every Peak that crosses the threshold, tracked on the stream `sky`
@@ -213,11 +214,12 @@ class Tracking:
         # The carrier's phase moves on at the frequency of this millisecond.
         self.phase = (self.phase + 2 * math.pi * hz * t) % (2 * math.pi)
 
-        # 5: the frequency loop, from the angle between this prompt and the last.
-        if self.ms:
-            cross = self.previous.real * prompt.imag - self.previous.imag * prompt.real
-            dot = self.previous.real * prompt.real + self.previous.imag * prompt.imag
-            self.frequency += c.FLL_GAIN * np.arctan2(cross * np.copysign(1, dot), np.abs(dot)) / (2 * math.pi * t)
+        # 5: the frequency loop, from the angle between this prompt and the
+        # last. Times the turn's real part, not its sign: the first frame, and
+        # one of lost packets (zeros), then give an angle of 0, never of pi.
+        turn = prompt * np.conj(self.previous)                  # Its angle: the turn in 1 ms.
+        angle = np.angle(turn * turn.real)                      # Bit flips turned back.
+        self.frequency += c.FLL_GAIN * angle / (2 * math.pi * t)
         self.previous = prompt
 
         # The last LOCK_WINDOW ms, for the lock and the report; done when all lock.

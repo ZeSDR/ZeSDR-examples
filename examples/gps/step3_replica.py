@@ -57,13 +57,14 @@ class Replica:
         """40 ms of every satellite of `outputs` (step 2's FLL output), added
         together: bit 0 for 20 ms, bit 1 for 20 ms."""
         c = self.config
-        count = 2 * c.BIT * c.FRAME                                 # 40 ms.
-        bits = np.repeat([1.0, -1.0], c.BIT * c.FRAME).astype(np.float32)   # 0 is sent as +1, 1 as -1.
-        sky = np.zeros(count, np.complex64)
-        for o in outputs:
-            sky += (o.amplitude * bits * helpers.carrier(o.phase, o.frequency, c.RATE, count)
-                    * helpers.code_at(self.chips[o.prn], o.code_phase, o.code_rate, c.RATE, count))
-        return sky
+        phase, frequency = np.array([o.phase for o in outputs]), np.array([o.frequency for o in outputs])
+        code_phase, code_rate = np.array([o.code_phase for o in outputs]), np.array([o.code_rate for o in outputs])
+        amplitude = np.array([o.amplitude for o in outputs])
+        chips = np.reshape([self.chips[o.prn] for o in outputs], (len(outputs), c.CODE_LENGTH))
+        bits = np.repeat([1.0, -1.0], c.CHUNK // 2)                 # 0 is sent as +1, 1 as -1.
+        rows = (amplitude[:, None] * helpers.carrier(phase, frequency, c.RATE, c.CHUNK)
+                * helpers.code_at(chips, code_phase, code_rate, c.RATE, c.CHUNK))   # A satellite each.
+        return (bits * rows.sum(axis=0)).astype(np.complex64)
 
     def compare(self, peaks, outputs):
         """Step 1's Peaks in the synthetic sky against the FLL `outputs`:

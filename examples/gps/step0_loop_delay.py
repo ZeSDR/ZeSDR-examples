@@ -70,12 +70,13 @@ import threading
 from collections import namedtuple
 
 import numpy as np
+import scipy.fft
+
+import helpers
 
 # The loop's delay: in samples and its standard error, the pulses heard
 # and the correlation's peak over its rms (how clear the pulse was).
 Delay = namedtuple("Delay", "samples error pulses clarity")
-
-LOOP_BAND = 0.1                         # The band fitted: where the pulse's power is this share of its peak.
 
 
 class LoopDelay:
@@ -85,9 +86,9 @@ class LoopDelay:
         """The pulse, made once: complex64, its peak at LOOP_LEVEL, mixed
         up by LOOP_SHIFT."""
         self.config = config
-        n = np.arange(config.FRAME) - config.FRAME / 2
-        shape = config.LOOP_LEVEL * np.sinc(n / config.LOOP_SPACING) * np.blackman(config.FRAME)
-        self.pulse = (shape * np.exp(2j * np.pi * config.LOOP_SHIFT * n / config.RATE)).astype(np.complex64)
+        offsets = np.arange(config.FRAME) - config.FRAME / 2    # From the middle.
+        shape = config.LOOP_LEVEL * np.sinc(offsets / config.LOOP_SPACING) * np.blackman(config.FRAME)
+        self.pulse = (shape * helpers.carrier(0, config.LOOP_SHIFT, config.RATE, config.FRAME)).astype(np.complex64)
 
     def run(self, sky):
         """LOOP_PULSES pulses sent on the stream `sky`'s TX1, the first
@@ -97,13 +98,13 @@ class LoopDelay:
         count = 2 * c.LOOP_PULSES                               # Frames: a pulse, then its tail.
         block = np.zeros((c.LOOP_PULSES, 2, n), np.complex64)
         block[:, 0] = self.pulse
-        frames, latest, state = {}, [None], {"start": None}
+        frames, latest, start = {}, None, None                  # start: the first pulse's, once known.
         heard, done = threading.Event(), threading.Event()
 
         def hook(counter, samples):
-            latest[0] = counter
+            nonlocal latest
+            latest = counter                                    # The newest frame's counter.
             heard.set()
-            start = state["start"]
             if start is not None and start <= counter < start + count * n:
                 frames[counter] = samples                       # Read-only, the stream's own: kept as it is.
                 if len(frames) == count:
@@ -112,7 +113,7 @@ class LoopDelay:
         sky.subscribe(hook, 2)
         try:
             sky.wait(heard)
-            state["start"] = start = latest[0] + n + c.LOOP_LEAD * n
+            start = latest + n + c.LOOP_LEAD * n
             sky.transmit(block.reshape(-1), start)
             sky.wait(done)
         finally:
@@ -147,8 +148,9 @@ class LoopDelay:
         counter on), in samples, and how clear its correlation's peak is:
         (None, clarity) when no peak stands out."""
         n = len(x)
-        spectrum = np.fft.fft(x) * np.conj(np.fft.fft(self.pulse, n))
-        correlation = np.abs(np.fft.ifft(spectrum))
+        template = np.conj(scipy.fft.fft(self.pulse, n))        # The pulse padded to x's length.
+        products = template * scipy.fft.fft(x)
+        correlation = np.abs(scipy.fft.ifft(products))
         peak = int(np.argmax(correlation))
         clarity = float(correlation[peak] / np.sqrt(np.mean(correlation ** 2)))
         if clarity < self.config.LOOP_CLEAR:
@@ -156,16 +158,18 @@ class LoopDelay:
         whole = peak if peak < n // 2 else peak - n             # The correlation is circular.
 
         # The fraction: the cross-spectrum's phase, the whole samples taken
-        # off, fitted as a line over the pulse's band (above DC, all of it).
-        f = np.fft.fftfreq(n)                                   # Cycles a sample.
-        rest = spectrum * np.exp(2j * np.pi * f * whole)
-        power = np.abs(np.fft.fft(self.pulse, n)) ** 2
-        band = power > LOOP_BAND * power.max()
-        # Turned by its own mean phase first, the phases lie near 0: no
+        # off, fitted as a line over the pulse's band (above DC, all of it),
+        # whose bins alone are worked on.
+        power = np.abs(template) ** 2
+        band = power > self.config.LOOP_BAND * power.max()
+        f = scipy.fft.fftfreq(n)[band]                          # Cycles a sample.
+        rest = products[band] * np.exp(2j * np.pi * f * whole)
+        # Turned back by their sum's phase first, the phases lie near 0: no
         # unwrapping, no turn lost at the band's noisy edges. Each bin
-        # weighed by its magnitude, as its phase's noise goes with 1 over it.
-        z = rest[band] * np.exp(-1j * np.angle(rest[band].sum()))
-        slope = np.polyfit(2 * np.pi * f[band], np.angle(z), 1, w=np.abs(z))[0]
+        # weighed by its magnitude, as its phase's noise goes with 1 over it
+        # (the sum's own magnitude scales all alike, which the fit ignores).
+        z = rest * np.conj(rest.sum())
+        slope = np.polyfit(2 * np.pi * f, np.angle(z), 1, w=np.abs(z))[0]
         return whole - slope, clarity
 
     def report(self, delay):

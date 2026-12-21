@@ -72,19 +72,21 @@ def ca_chips(prn):
 # The code is laid out at them instead: sample n gets the chip on the air
 # at its instant,
 #
-#     chip = floor(code_phase + offset + n * code_rate / rate)  mod 1023
+#     chip = floor(code_phase + n * code_rate / rate)  mod 1023
 #
 # where code_phase is the chip (and its fraction) at sample 0. At the code's
 # own rate, about 4.004 samples a chip: most chips get 4 samples, every
 # 256th or so gets 5.
 
-def code_at(chips, code_phase, code_rate, rate, count, offset=0.0):
+def code_at(chips, code_phase, code_rate, rate, count):
     """The ±1 `chips` at `count` samples of `rate`, from `code_phase`
-    (chips) at sample 0 on, at `code_rate` chips a second, `offset` chips
-    ahead: float32."""
+    (chips) at sample 0 on, at `code_rate` chips a second: float32. One
+    code, or a row each: `chips` (codes, 1023), the code phase and the
+    code rate one for all or one a row."""
     n = np.arange(count)
-    index = np.floor(code_phase + offset + n * (code_rate / rate)).astype(np.int64) % len(chips)
-    return chips[index].astype(np.float32)
+    chip_at = np.floor(np.asarray(code_phase)[..., None] + np.multiply.outer(code_rate / rate, n))
+    index = chip_at.astype(np.int64) % chips.shape[-1]
+    return np.take_along_axis(chips, np.broadcast_to(index, chips.shape[:-1] + (count,)), axis=-1).astype(np.float32)
 
 
 # The carrier. A signal at frequency f and phase theta is
@@ -93,8 +95,10 @@ def code_at(chips, code_phase, code_rate, rate, count, offset=0.0):
 
 def carrier(phase, frequency, rate, count):
     """exp(j * (`phase` + 2*pi * `frequency` * n / `rate`)) at `count`
-    samples: complex64, the angle computed in float64 first."""
-    return np.exp(1j * (phase + 2 * np.pi * frequency * np.arange(count) / rate)).astype(np.complex64)
+    samples: complex64, the angle computed in float64 first. A row each
+    for an array of frequencies, the phase one for all or one a row."""
+    angle = np.asarray(phase)[..., None] + np.multiply.outer(2 * np.pi * frequency, np.arange(count)) / rate
+    return np.exp(1j * angle).astype(np.complex64)
 
 
 def levels(samples):

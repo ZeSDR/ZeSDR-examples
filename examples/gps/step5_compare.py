@@ -202,9 +202,10 @@ class Comparison:
         sent from: the code phase step 4 put in at each frame's end, less
         RX2's there, in samples; each second's mean."""
         c = self.config
-        sent = (o.code_phase + o.code_rate * (rx2.counters - capture.counter) / c.RATE) % c.CODE_LENGTH
-        delay = wrap(sent - rx2.code_phase[:, j], c.CODE_LENGTH) * c.RATE / c.CHIP_RATE
-        return np.array([delay[s].mean() for s in seconds])
+        skip = (rx2.counters - capture.counter) / c.RATE        # Seconds on from the FLL output.
+        sent = o.code_phase + o.code_rate * skip
+        lag = wrap(sent - rx2.code_phase[:, j], c.CODE_LENGTH) * c.RATE / c.CHIP_RATE
+        return np.array([lag[s].mean() for s in seconds])
 
     def apart(self, rx1, i, rx2, j, seconds):
         """RX1's code phase less RX2's, in samples, in the first and in the

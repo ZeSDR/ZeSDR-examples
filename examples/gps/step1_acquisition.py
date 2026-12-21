@@ -61,13 +61,13 @@ class Acquisition:
     """The search of every code over every Doppler bin and code phase."""
 
     def __init__(self, config):
-        """What never changes, made once: every code's spectrum and every
-        Doppler bin's waveform."""
+        """What never changes, made once: every code's template and every
+        Doppler bin's mixer."""
         self.config = config
-        self.doppler = np.arange(config.DOPPLER_MIN, config.DOPPLER_MAX + config.DOPPLER_STEP / 2,
-                                 config.DOPPLER_STEP)
-        self.code_spectra = self.code_spectra_of(config)
-        self.waveforms = self.waveforms_of(config, self.doppler)
+        self.frequencies = np.arange(config.DOPPLER_MIN, config.DOPPLER_MAX + config.DOPPLER_STEP / 2,
+                                     config.DOPPLER_STEP)
+        self.templates = self.templates_of(config)
+        self.mixers = self.mixers_of(config, self.frequencies)
 
     # The sky, frame by frame. The step listens to the stream with a hook,
     # which only collects: it must return within a frame's time. Once it has
@@ -103,15 +103,15 @@ class Acquisition:
     #
     #     corr = IFFT( FFT(x) * conj(FFT(c)) )
     #
-    # conj(FFT(c)) never changes: each code's, laid out at one frame of
-    # samples, is computed once.
+    # conj(FFT(c)), the code's template, never changes: each code's, laid
+    # out at one frame of samples, is computed once.
 
     @staticmethod
-    def code_spectra_of(config):
+    def templates_of(config):
         """conj(FFT(code)) of every PRN at one frame of samples: (32,
         FRAME) complex64, PRN 1 first."""
-        codes = np.stack([helpers.code_at(helpers.ca_chips(prn), 0, config.CHIP_RATE, config.RATE, config.FRAME)
-                          for prn in config.PRNS])
+        chips = np.array([helpers.ca_chips(prn) for prn in config.PRNS])
+        codes = helpers.code_at(chips, 0, config.CHIP_RATE, config.RATE, config.FRAME)
         return np.conj(scipy.fft.fft(codes, axis=-1)).astype(np.complex64)
 
     # The Doppler. The correlation only adds up when the satellite sits at
@@ -129,20 +129,20 @@ class Acquisition:
     # frequency to a fraction of a Hz, and its frequency loop pulls in from
     # up to 250 Hz off, twice the worst start that 250 Hz steps leave it.
     #
-    # The waveforms are one code period long and start again at t = 0 for
+    # These mixers are one code period long and start again at t = 0 for
     # every frame. That restarts the oscillator's phase every millisecond,
     # which does no harm: only the power |corr|^2 is kept, and it does not
     # depend on the phase. (Tracking, step 2, keeps the phase.)
 
     @staticmethod
-    def waveforms_of(config, doppler):
-        """exp(-j * 2*pi * f * t) over one frame for each of the `doppler`
-        bins: (bins, FRAME) complex64."""
-        return np.conj(np.stack([helpers.carrier(0, f, config.RATE, config.FRAME) for f in doppler]))
+    def mixers_of(config, frequencies):
+        """exp(-j * 2*pi * f * t) over one frame for each f of the
+        `frequencies`: (bins, FRAME) complex64."""
+        return np.conj(helpers.carrier(0, frequencies, config.RATE, config.FRAME))
 
     # The search. First every 1 ms frame is mixed down to every Doppler bin
     # and transformed, once: that does not depend on the satellite, so all 32
-    # share it. Then each satellite's code spectrum multiplies those spectra,
+    # share it. Then each satellite's template multiplies those spectra,
     # and the inverse FFT gives its correlation at every code phase of every
     # Doppler bin. The power |corr|^2 of the 100 frames is added up: a
     # satellite's peak sits at the same place in every frame and grows with
@@ -165,9 +165,9 @@ class Acquisition:
         first."""
         spectra = self.spectra_of(samples)
         groups = [slice(first, first + self.config.DOPPLER_GROUP)
-                  for first in range(0, len(self.doppler), self.config.DOPPLER_GROUP)]
+                  for first in range(0, len(self.frequencies), self.config.DOPPLER_GROUP)]
         with ThreadPoolExecutor() as pool:
-            parts = pool.map(lambda bins: self.correlate(spectra[:, bins], self.code_spectra), groups)
+            parts = pool.map(lambda bins: self.correlate(spectra[:, bins], self.templates), groups)
             power = np.concatenate(list(parts), axis=1)
         frames = len(samples) // self.config.FRAME
         return [self.find_peak(prn, p, frames) for prn, p in zip(self.config.PRNS, power)]
@@ -176,19 +176,18 @@ class Acquisition:
         """The frames of `samples`, each mixed to every Doppler bin, as
         spectra: (frames, bins, FRAME) complex64."""
         frames = samples.reshape(-1, 1, self.config.FRAME)          # (frames, 1, FRAME)
-        return scipy.fft.fft(frames * self.waveforms, axis=-1, workers=-1)
+        return scipy.fft.fft(frames * self.mixers, axis=-1, workers=-1)
 
     @staticmethod
-    def correlate(spectra, code_spectra):
+    def correlate(spectra, templates):
         """Every code's power, |corr|^2 added over the frames of `spectra`
-        (frames, bins, FRAME), for each of the `code_spectra`: (codes,
-        bins, FRAME) float32, a row per Doppler bin, a column per code
-        phase."""
-        power = np.zeros((len(code_spectra),) + spectra.shape[1:], np.float32)
+        (frames, bins, FRAME), for each of the `templates`: (codes, bins,
+        FRAME) float32, a row per Doppler bin, a column per code phase."""
+        power = np.zeros((len(templates),) + spectra.shape[1:], np.float32)
         corr = np.empty(spectra.shape[1:], np.complex64)           # One buffer, used again and again.
         for spectrum in spectra:                                    # One 1 ms frame.
-            for code_spectrum, sum_ in zip(code_spectra, power):
-                np.multiply(spectrum, code_spectrum, out=corr)      # FFT(x) * conj(FFT(c)) ...
+            for template, sum_ in zip(templates, power):
+                np.multiply(spectrum, template, out=corr)           # FFT(x) * conj(FFT(c)) ...
                 scipy.fft.ifft(corr, axis=-1, overwrite_x=True)     # ... and back, in place: corr.
                 # |corr|^2 = real^2 + imag^2: a complex64 array is pairs of
                 # float32, squared in place, without a temporary array.
@@ -221,7 +220,7 @@ class Acquisition:
         metric = float(power[row, k] / others.max())
         snr_db = float(10 * np.log10(power[row, k] / power.mean()))
         amplitude = float(np.sqrt(max(power[row, k] - power.mean(), 0) / (frames * config.FRAME ** 2)))
-        return Peak(prn, float(self.doppler[row]), int(row), k / config.RATE * config.CHIP_RATE, int(k), metric,
+        return Peak(prn, float(self.frequencies[row]), int(row), k / config.RATE * config.CHIP_RATE, int(k), metric,
                     snr_db, metric >= config.THRESHOLD, amplitude)
 
     def report(self, peaks):

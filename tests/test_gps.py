@@ -117,17 +117,37 @@ class Codes(unittest.TestCase):
 
     def test_code_at(self):
         """At the code's own rate from chip 0: FRAME samples, each the chip on
-        the air at its instant; at a code phase and offset, the same shifted."""
+        the air at its instant; from a code phase on, the same shifted."""
         chips = helpers.ca_chips(7)
         code = helpers.code_at(chips, 0, config.CHIP_RATE, config.RATE, config.FRAME)
         self.assertEqual((code.shape, code.dtype), ((config.FRAME,), np.float32))
         for k in (0, 3, 4, 1000, 2047, 4095):
             self.assertEqual(code[k], chips[int(k / config.RATE * config.CHIP_RATE)])
-        # From 1020.2 + 0.5 chips on, about 0.25 chips a sample: 1020.7,
+        # From 1020.7 chips on, about 0.25 chips a sample: 1020.7,
         # 1020.95, 1021.2, ..., past 1022 back to chip 0.
-        shifted = helpers.code_at(chips, 1020.2, config.CHIP_RATE, config.RATE, 12, offset=0.5)
+        shifted = helpers.code_at(chips, 1020.7, config.CHIP_RATE, config.RATE, 12)
         self.assertEqual(list(shifted), [chips[k % 1023] for k in (1020, 1020, 1021, 1021, 1021, 1021,
                                                                      1022, 1022, 1022, 1022, 0, 0)])
+
+    def test_a_row_each(self):
+        """Codes and carriers made together, a row each, are those made one
+        by one; a code phase or a phase of one number holds for every row."""
+        prns, rng = (3, 17, 28), np.random.default_rng(SEED)
+        chips = np.array([helpers.ca_chips(prn) for prn in prns])
+        frequency, phase, start = rng.uniform(-4000, 4000, 3), rng.uniform(0, 6, 3), rng.uniform(0, 1023, 3)
+        rate = config.CHIP_RATE * (1 + frequency / config.L1)
+        codes = helpers.code_at(chips, start, rate, config.RATE, config.CHUNK)
+        same = helpers.code_at(chips, 0, config.CHIP_RATE, config.RATE, config.FRAME)
+        carriers = helpers.carrier(phase, frequency, config.RATE, config.CHUNK)
+        zero = helpers.carrier(0, frequency, config.RATE, config.FRAME)
+        for k in range(len(prns)):
+            np.testing.assert_array_equal(codes[k], helpers.code_at(chips[k], start[k], rate[k], config.RATE,
+                                                                    config.CHUNK))
+            np.testing.assert_array_equal(same[k], helpers.code_at(chips[k], 0, config.CHIP_RATE, config.RATE,
+                                                                   config.FRAME))
+            np.testing.assert_array_equal(carriers[k], helpers.carrier(phase[k], frequency[k], config.RATE,
+                                                                       config.CHUNK))
+            np.testing.assert_array_equal(zero[k], helpers.carrier(0, frequency[k], config.RATE, config.FRAME))
 
 
 SECONDS = 6.0                           # Seconds of synthetic sky: the search and the lock, on a slow runner too.
@@ -223,6 +243,25 @@ class Steps(unittest.TestCase):
         tracking.on_frame(0, frame)                             # The latch.
         tracking.code_phase[:] = config.CODE_LENGTH - 1e-3
         tracking.on_frame(config.FRAME, frame)
+
+    def test_a_frame_of_zeros_does_not_move_the_frequency(self):
+        """Lost packets leave zeros: a prompt of exactly 0 has no angle, so
+        the frequency loop stays where it is, whatever the prompt before or
+        after it; a data bit's flip does not move it either."""
+        tracking = Tracking(config)
+        peak = self.peaks[SATELLITES[0][0] - 1]._replace(doppler=1000.0, sample=0)
+        chips = helpers.ca_chips(peak.prn)
+        n, zeros = config.FRAME, np.zeros(config.FRAME, np.complex64)
+        code_rate = config.CHIP_RATE * (1 + peak.doppler / config.L1)
+        for turn in np.exp(1j * np.pi * np.array([0.25, 0.75, 1.25, 1.75])):    # A prompt in each quadrant.
+            tracking.begin([peak], 0, endless=True)
+            for k, sign in enumerate((1, 0, 1, -1, 0, -1)):
+                code_phase = k * n * code_rate / config.RATE
+                frame = sign * turn * helpers.carrier(2 * np.pi * peak.doppler * k * n / config.RATE, peak.doppler,
+                                                      config.RATE, n) \
+                    * helpers.code_at(chips, code_phase, code_rate, config.RATE, n)
+                tracking.on_frame(k * n, frame.astype(np.complex64) if sign else zeros)
+            self.assertAlmostEqual(float(tracking.frequency[0]), peak.doppler, delta=0.01)
 
     def test_bits(self):
         """The 40 ms hold one data bit of each value: with the carrier and the

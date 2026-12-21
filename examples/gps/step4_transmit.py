@@ -136,7 +136,7 @@ class Transmitter:
         self.phase = np.array([o.phase for o in outputs])
         self.code_phase = np.array([o.code_phase for o in outputs])
         self.amplitude = np.array([o.amplitude for o in outputs])
-        self.carrier = np.exp(2j * np.pi * self.frequency[:, None] * n / c.RATE).astype(np.complex64)
+        self.carrier = helpers.carrier(0, self.frequency, c.RATE, c.FRAME)
         self.chips = np.concatenate([np.tile(helpers.ca_chips(o.prn), 3) for o in outputs] or [[]]).astype(np.float32)
         self.rows = (3 * c.CODE_LENGTH * np.arange(len(outputs))).astype(np.int32)[:, None]
         self.n = n
@@ -148,7 +148,7 @@ class Transmitter:
         satellite at its amplitude times TX_SCALE; ValueError for a chunk
         beyond full scale."""
         c, n = self.config, self.config.FRAME
-        frames = 2 * c.BIT
+        frames = c.CHUNK // n
 
         # Carried on from the state's instant to the chunk's start, early.
         skip = (start + self.early - self.counter) / c.RATE
@@ -181,31 +181,30 @@ class Transmitter:
         subscribed before) keeps RX1 and RX2: every second a line of
         figures; the Capture, its frames a view of memory's."""
         c, n = self.config, self.config.FRAME
-        length = 2 * c.BIT * n                                  # A chunk's samples.
         margin = c.TX_MARGIN * n
-        chunks = seconds * 1000 // (2 * c.BIT)
+        chunks = seconds * 1000 * n // c.CHUNK
         count = c.TX_BEFORE + seconds * 1000 + c.TX_AFTER       # Frames captured.
         self.begin(outputs, counter, early)
-        frames = {"first": None, "latest": None}
+        first = latest = None                                   # The counters of the first and newest frame.
         due, captured = threading.Event(), threading.Event()
 
         def hook(frame_counter, samples):
             # Only the counters: memory keeps the frames.
-            if frames["first"] is None:
-                frames["first"] = frame_counter
-            if frame_counter >= frames["first"] + (count - 1) * n:
+            nonlocal first, latest
+            if first is None:
+                first = frame_counter
+            if frame_counter >= first + (count - 1) * n:
                 captured.set()
-            frames["latest"] = frame_counter
+            latest = frame_counter
             due.set()
 
         sky.subscribe(hook, STREAM_RAW)                         # Raw: no complex frame made for it.
         try:
             sky.wait(due)
-            first = frames["first"]
             start = first + c.TX_BEFORE * n                     # The first chunk's start.
             slowest, least, reported, width = 0.0, float("inf"), time.monotonic(), 0
             for sent in range(1, chunks + 1):
-                at = start + (sent - 1) * length
+                at = start + (sent - 1) * c.CHUNK
                 began = time.perf_counter()
                 samples = self.chunk(at)
                 slowest = max(slowest, time.perf_counter() - began)
@@ -213,10 +212,10 @@ class Transmitter:
                 # the look is dropped, one set after it wakes the wait.
                 while True:
                     due.clear()
-                    if frames["latest"] >= at - margin:
+                    if latest >= at - margin:
                         break
                     sky.wait(due)                               # Ended raises here, if the sky ends first.
-                least = min(least, (at - frames["latest"] - n) / c.RATE)   # From the latest frame's end.
+                least = min(least, (at - latest - n) / c.RATE)   # From the latest frame's end.
                 sky.transmit(samples, at)
                 if time.monotonic() - reported >= 1 or sent == chunks:
                     # One line, written over each second (a carriage return,
@@ -276,7 +275,8 @@ class Transmitter:
             return None
         begin = int(runs[0])
         below = np.flatnonzero(~above[begin:])
-        frames = round((int(below[0]) if len(below) else len(above) - begin) / (2 * c.BIT)) * 2 * c.BIT
+        chunk = c.CHUNK // n                                    # A chunk's frames.
+        frames = round((int(below[0]) if len(below) else len(above) - begin) / chunk) * chunk
         start = memory.first + begin * n
         print(f"    the chunks found on RX2: {frames} ms from counter {start}, "
               f"{10 * np.log10(loud / quiet):.1f} dB above its noise")

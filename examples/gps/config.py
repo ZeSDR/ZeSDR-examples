@@ -52,6 +52,7 @@ LOOP_LEAD = 300                         # Milliseconds from the latest frame to 
                                         # made and sent ahead of them.
 LOOP_BATCHES = 20                       # Batches of them, a delay each ...
 LOOP_TRIM = 0.25                        # ... sorted, this share cut off either end, the middle half averaged.
+LOOP_BAND = 0.1                         # The band fitted: where the pulse's power is this share of its peak.
 LOOP_CLEAR = 8.0                        # A correlation's peak this many times its rms: a pulse heard.
 
 # Step 1, acquisition.
@@ -71,6 +72,7 @@ LOCK_LIMIT = 3000                       # Milliseconds of tracking at most, if n
 
 # Step 3, re-creation: 40 ms, a data bit 0 and a data bit 1 (BIT ms each),
 # made anew from the FLL output and searched by step 1.
+CHUNK = 2 * BIT * FRAME                 # Samples in those 40 ms; step 4 sends as many at a time.
 
 # Step 4, transmission: the signal of step 3, chunk after chunk, on TX1,
 # while RX1 and RX2 are captured.
