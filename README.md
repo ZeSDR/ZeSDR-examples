@@ -12,7 +12,7 @@ settings) are kept out of the examples, in [common](common).
 | Example | What it shows |
 |---|---|
 | [tone-phase](examples/tone-phase) | The simplest: the radio chip's own tone from TX1, split into a still short cable to RX1 and a long cable you move to RX2; the board's downmixers bring it to 0 Hz, its phase is measured 1000 times a second on each receiver, RX1's taken off RX2's, and drawn live: the cable's movement in micrometres |
-| [gps](examples/gps) | A GPS receiver's first three steps on the sky as it comes, an antenna on RX1 and nothing transmitted, as a stream of 1 ms frames that each step listens to while it needs them (recorded and replayed in real time when asked): every satellite found by a brute-force FFT search over code, Doppler and code phase, all followed frame by frame by their code and frequency loops until locked, then each made anew from its FLL output alone, 40 ms of a data bit 0 and a data bit 1, which the search finds where the FLL output puts it |
+| [gps](examples/gps) | A GPS receiver's first steps on the sky as it comes, an antenna on RX1: every satellite found by a brute-force FFT search, followed by its code and frequency loops until locked, and made anew from what the loops found. With `--transmit`, on a bench where TX1 is cabled to RX2, that sky sent as a test signal timed to the board's sample counter and heard back: every satellite where it should be, to a hundredth of a sample |
 
 ## How an example reaches the radio
 
@@ -69,10 +69,11 @@ The first connection to a board asks you to compare and pin its certificate.
 
 ## Your computer's network
 
-tone-phase's downmixed streams are small: any network port the board is on will do. Before a
-stream starts, the client checks your computer and prints each finding with the command that
-mends it, ready to paste. The examples raise the board's own limits themselves for as long as
-they run.
+tone-phase's downmixed streams are small: any network port the board is on will do. gps
+streams 16 MB a second (32 MB with `--transmit`) in Ethernet's normal 1500-byte frames, best
+over a wired gigabit link. Before a stream starts, the client checks your computer and prints
+each finding with the command that mends it, ready to paste. The examples raise the board's
+own limits themselves for as long as they run.
 
 ## Running an example
 
@@ -90,13 +91,14 @@ wait its turn.
 > [!CAUTION]
 > Transmit only into a cable or a load, best through an attenuator, or on a frequency and at a
 > power you are allowed to use. The examples keep the transmitter low enough that a cable from
-> TX1 straight into RX1 does not harm the receiver.
+> TX1 straight into RX1 does not harm the receiver. gps's `--transmit` sends a GPS signal on
+> L1: by cable to RX2 only, never to an antenna, as its README's bench shows.
 
 ## The repository
 
 | Path | What it holds |
 |---|---|
-| [examples](examples) | one directory per example: its program and its README |
+| [examples](examples) | one directory per example: its program, its README, and the recordings it makes (not tracked) |
 | [common](common) | what the examples share: the radio set up (`open_radio`), the receivers' samples (`Receiver`, `Downmixed`), the stream of frames, recorded and replayed and sent on TX1 (`Stream`, `Memory`, `Recording`), the levels (`level_received`), the charts, `run()` |
 | [tests](tests) | the tests of the examples' signal processing and of `common`, against stand-ins, without a board |
 | `ZeSDR` | the submodule: the radio server's Python client in `ZeSDR/host` |

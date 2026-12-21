@@ -1,2 +1,4 @@
-# The recordings and charts this example writes
+# The recordings and charts this example writes, and what was sent beside them
+*.cs16
+*-rx12.json
 recordings/

@@ -31,13 +31,28 @@ CODE_LENGTH = 1023                      # Chips in one code period: 1 ms.
 PRNS = range(1, 33)                     # The satellites' codes, PRN 1 to 32.
 BIT = 20                                # Milliseconds a data bit lasts: 20 code periods.
 
-# The radio: RX1 at L1, nothing transmitted.
+# The radio: RX1 at L1; with --transmit, RX1 and RX2, and TX1 (2R2T).
 RATE = 4.096e6                          # Samples a second: 4096 in each 1 ms code period.
-GAIN = 40                               # dB: the receiver's gain, as ZeSDR's GNSS settings have it.
+GAIN = 40                               # dB: RX1's gain, set by hand (no automatic gain control), as
+                                        # ZeSDR's GNSS settings have it.
+GAIN_RX2 = 40                           # dB: RX2's, with --transmit, likewise: TX1 heard by cable
+                                        # through the bench's attenuator; 0 to 70 dB.
 MTU = 1500                              # Bytes in a network packet: Ethernet's normal frames.
-SETS = 256                              # Samples in one packet: a 16th of a code period.
+SETS = 128                              # Sample sets in one packet, each way: a 32nd of a code period.
 FRAME = 4096                            # Samples in one code period at RATE: the frame each hook gets.
 CLIPPED = 0.98                          # A sample this close to full scale was clipped.
+
+# Step 0, the loop's delay from TX1 to RX2, with --transmit: sinc pulses.
+LOOP_SPACING = 16                       # Samples between the sinc's zeros: 128 oscillations either side, 256 kHz wide.
+LOOP_SHIFT = RATE / LOOP_SPACING        # Hz the pulse is mixed up by, its band's width: the band from half a
+                                        # width to one and a half above DC, 128 to 384 kHz.
+LOOP_LEVEL = 0.5                        # The pulse's peak, a share of full scale.
+LOOP_PULSES = 100                       # Pulses sent, one every other frame: 200 ms.
+LOOP_LEAD = 300                         # Milliseconds from the latest frame to the first pulse: their packets
+                                        # made and sent ahead of them.
+LOOP_BATCHES = 20                       # Batches of them, a delay each ...
+LOOP_TRIM = 0.25                        # ... sorted, this share cut off either end, the middle half averaged.
+LOOP_CLEAR = 8.0                        # A correlation's peak this many times its rms: a pulse heard.
 
 # Step 1, acquisition.
 FRAMES = 100                            # Frames searched at once: 100 ms.
@@ -56,3 +71,23 @@ LOCK_LIMIT = 3000                       # Milliseconds of tracking at most, if n
 
 # Step 3, re-creation: 40 ms, a data bit 0 and a data bit 1 (BIT ms each),
 # made anew from the FLL output and searched by step 1.
+
+# Step 4, transmission: the signal of step 3, chunk after chunk, on TX1,
+# while RX1 and RX2 are captured.
+TX_MARGIN = 20                          # Milliseconds a chunk is sent ahead of its start, at least.
+TX_GAIN = -89.75                        # dB: TX1's gain, its lowest, for a 10 dB attenuator (-86.75 for
+                                        # 13 dB). Above -40 dB only with --force: at 0 dB on a
+                                        # PlutoSky R2, TX1 leaked into RX1 above RX1's own noise, far above
+                                        # the real sky, so likely out into the room too.
+TX_SCALE = 49                           # TX1's samples: each satellite at its amplitude on RX1, times this.
+                                        # 12 satellites peak at about half of full scale; a chunk beyond
+                                        # it stops the run. Step 5 says how strong RX2 hears them against
+                                        # RX1: GAIN_RX2 or TX_SCALE x dB lower brings that x dB down.
+TX_BEFORE = 100                         # Milliseconds captured before the first chunk ...
+TX_AFTER = 100                          # ... and after the last: RX2 without the synthetic sky.
+
+RECORD_EXTRA = 20                       # Seconds of RX1 and RX2 kept in memory beyond --transmit's: steps 0
+                                        # to 3 and the margins; 32 MB a second.
+
+# Step 5, comparison: the capture, offline.
+SECOND = 1000                           # Frames compared together: 1 s.

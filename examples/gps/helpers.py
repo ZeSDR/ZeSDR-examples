@@ -22,8 +22,8 @@
 #
 # What the GPS example's steps all build on: a satellite's code, laid out
 # at the receiver's samples, and a carrier at some frequency and phase.
-# Step 1 searches with them, step 2 follows with them, step 3 rebuilds with
-# them. The samples themselves come from common/stream.py.
+# Step 1 searches with them, step 2 follows with them, steps 3 and 4
+# rebuild with them. The samples themselves come from common/stream.py.
 
 import numpy as np
 

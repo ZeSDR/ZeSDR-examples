@@ -64,9 +64,11 @@
 # one floor: floor(2 * code phase) counts half chips, and the prompt's chip
 # is half of it, the early chip half of it plus one, the late chip half of
 # it minus one (each rounded down, a shift of the bits). Each satellite's
-# chips are laid out three times over and the code phase counted from the
-# middle copy, so no chip index needs wrapping at 1023 within a frame, and
-# all satellites' chips sit in one flat table, a row's start added to its
+# chips are laid out four times over and the code phase counted from the
+# second copy: a frame starts anywhere in that copy and runs on by a little
+# more than one code, the early chip half a chip further, so every index
+# stays within the copies and none needs wrapping at 1023 within a frame.
+# All satellites' chips sit in one flat table, a row's start added to its
 # indices. Measured: about 0.6 ms a frame for 12 satellites.
 
 import math
@@ -82,16 +84,23 @@ import helpers
 # than the loop's last value, which noise jerks by a Hz or two) and the code
 # rate that follows it (chips a second), its carrier phase (rad) and code
 # phase (chips) at the next frame's start, and its amplitude (full scale 1),
-# from the last prompt.
+# over the last LOCK_WINDOW ms, the noise left out (its Summary's).
 Output = namedtuple("Output", "prn frequency code_rate phase code_phase amplitude")
 
 # A satellite's summary over the last LOCK_WINDOW milliseconds: its PRN,
 # its Doppler from acquisition and from tracking (the median of the loop's
 # frequencies), their spread (the frequencies' median distance from it),
-# whether that makes it locked, and its C/N0 (dB-Hz).
-Summary = namedtuple("Summary", "prn acquired doppler spread locked cn0")
+# whether that makes it locked, its C/N0 (dB-Hz) and its amplitude (full
+# scale 1).
+Summary = namedtuple("Summary", "prn acquired doppler spread locked cn0 amplitude")
+
+# Satellites followed offline (follow()): their PRNs, and for every frame
+# the counter of its end (where the code phases hold) and each satellite's
+# frequency (Hz), code phase (chips) and prompt, a row a frame.
+Track = namedtuple("Track", "prns counters frequency code_phase prompt")
 
 TABLE_STEP = 100                        # Hz between the coarse table's rows; the fine table has as many.
+COPIES = 4                              # Each satellite's chips laid out this many times over.
 
 
 class Tracking:
@@ -122,19 +131,38 @@ class Tracking:
         summaries = self.summaries()
         c = self.config
         outputs = [Output(s.prn, s.doppler, c.CHIP_RATE * (1 + s.doppler / c.L1), float(self.phase[k]),
-                          float(self.code_phase[k]), float(abs(self.previous[k]) / c.FRAME))
+                          float(self.code_phase[k]), s.amplitude)
                    for k, s in enumerate(summaries) if s.locked]
         return outputs, summaries, self.next_counter
 
-    def begin(self, peaks, counter):
-        """The channels' rows for `peaks`, whose search began at `counter`."""
+    def follow(self, peaks, counter, frames):
+        """The Peaks `peaks`, found in a search from `counter` on, followed
+        offline through `frames` (complex64, a frame each, the first at
+        `counter`), as fast as they come and never done (step 5): the
+        Track, every frame's state."""
+        self.begin(peaks, counter, endless=True)
+        n = self.config.FRAME
+        frequency, code_phase, prompt = [], [], []
+        for k, frame in enumerate(frames):
+            self.on_frame(counter + k * n, frame)
+            frequency.append(self.frequency.copy())
+            code_phase.append(self.code_phase.copy())
+            prompt.append(self.previous)
+        count, rows = len(frequency), len(peaks)
+        return Track([p.prn for p in peaks], counter + (np.arange(count) + 1) * n,
+                     np.reshape(frequency, (count, rows)), np.reshape(code_phase, (count, rows)),
+                     np.reshape(prompt, (count, rows)))
+
+    def begin(self, peaks, counter, endless=False):
+        """The channels' rows for `peaks`, whose search began at `counter`;
+        `endless`, never done, for as many frames as come (follow())."""
         c = self.config
         self.peaks, self.searched = peaks, counter
         self.prns = np.array([p.prn for p in peaks])
-        # Each satellite's chips three times over, all in one flat table; a
+        # Each satellite's chips four times over, all in one flat table; a
         # row's start, in half chips, to add to its half-chip indices.
-        self.chips = np.concatenate([np.tile(helpers.ca_chips(p.prn), 3) for p in peaks] or [[]]).astype(np.float32)
-        self.rows = (2 * 3 * c.CODE_LENGTH * np.arange(len(peaks))).astype(np.int32)[:, None]
+        self.chips = np.concatenate([np.tile(helpers.ca_chips(p.prn), COPIES) for p in peaks] or [[]]).astype(np.float32)
+        self.rows = (2 * COPIES * c.CODE_LENGTH * np.arange(len(peaks))).astype(np.int32)[:, None]
         self.frequency = np.array([p.doppler for p in peaks], float)
         self.phase = np.zeros(len(peaks))
         self.code_phase = None                                  # Set at the first frame: the latch.
@@ -142,7 +170,7 @@ class Tracking:
         self.previous = np.zeros(len(peaks), complex)
         self.frequencies = np.zeros((len(peaks), c.LOCK_WINDOW))   # The last LOCK_WINDOW ms, a ring.
         self.powers = np.zeros((len(peaks), c.LOCK_WINDOW))
-        self.ms, self.done, self.next_counter = 0, threading.Event(), counter
+        self.ms, self.done, self.next_counter, self.endless = 0, threading.Event(), counter, endless
         if not peaks:
             self.done.set()
 
@@ -170,7 +198,7 @@ class Tracking:
         baseband = samples * wipe * np.exp(-1j * self.phase).astype(np.complex64)[:, None]
 
         # 2 and 3: the codes, from one floor of twice the code phase (in the
-        # middle copy of the chips), and the sums.
+        # second copy of the chips), and the sums.
         self.code_rate = c.CHIP_RATE * (1 + hz / c.L1)         # The code follows the carrier.
         position = (self.code_phase + c.CODE_LENGTH).astype(np.float32)[:, None] \
             + self.n32 * (self.code_rate / c.RATE).astype(np.float32)[:, None]
@@ -197,6 +225,8 @@ class Tracking:
         self.powers[:, self.ms % c.LOCK_WINDOW] = np.abs(prompt) ** 2
         self.ms += 1
         self.next_counter = counter + n
+        if self.endless:
+            return
         if self.ms >= c.SETTLED + c.LOCK_WINDOW and np.all(self.spreads() < c.LOCKED) or self.ms >= c.LOCK_LIMIT:
             self.done.set()
 
@@ -223,7 +253,11 @@ class Tracking:
     #     (their phase is not held): with M2 and M4 the mean of |P|^2 and of
     #     |P|^4, the signal's power is sqrt(2 * M2^2 - M4) and the noise's
     #     the rest of M2. Their ratio is the signal to noise of one
-    #     millisecond, and C/N0 that times 1000 (in dB, + 30).
+    #     millisecond, and C/N0 that times 1000 (in dB, + 30);
+    #   - the amplitude, from the same signal power: a prompt sums FRAME
+    #     samples, so its signal is amplitude * FRAME, and the amplitude
+    #     sqrt(signal) / FRAME. Over 300 ms, not from one prompt, whose
+    #     noise would move it by a dB or two, and push it up on average.
 
     def summaries(self):
         """Every satellite's Summary over the last LOCK_WINDOW ms (or as
@@ -239,7 +273,8 @@ class Tracking:
             signal = math.sqrt(max(2 * m2 ** 2 - m4, 0.0))
             cn0 = 10 * math.log10(max(signal / max(m2 - signal, 1e-30), 1e-30)) + 30
             out.append(Summary(peak.prn, peak.doppler, doppler, spread,
-                               self.ms >= c.SETTLED + c.LOCK_WINDOW and spread < c.LOCKED, cn0))
+                               self.ms >= c.SETTLED + c.LOCK_WINDOW and spread < c.LOCKED, cn0,
+                               math.sqrt(signal) / c.FRAME))
         return out
 
     def report(self, summaries):
